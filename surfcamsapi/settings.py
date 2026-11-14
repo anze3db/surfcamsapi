@@ -114,6 +114,13 @@ STATIC_ROOT = BASE_DIR / "staticroot"
 # https://docs.djangoproject.com/en/4.2/ref/settings/#databases
 
 DATABASES = {"default": env.db()}
+# Persistent connections (CONN_MAX_AGE) can be killed by a Postgres restart;
+# check them before reuse instead of failing the next request on them.
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
+    # Retries opening a connection while Postgres restarts. The ENGINE must end in
+    # "postgresql": potatoq checks that to use the database as its broker.
+    DATABASES["default"]["ENGINE"] = "surfcamsapi.db.postgresql"
 
 # The default database is the broker. Every worker also runs the beat schedule.
 POTATOQ = {
