@@ -77,3 +77,55 @@ class Video {
         this.loadSource();
     }
 }
+
+// Chromecast support (Chrome only; the launcher stays hidden elsewhere and
+// when no cast devices are on the network). The receiver plays the stream on
+// its own, so `url` must be absolute and reachable without our session.
+function setupCast(url, title, subtitle) {
+    window.__onGCastApiAvailable = (isAvailable) => {
+        if (!isAvailable) {
+            return;
+        }
+        const context = cast.framework.CastContext.getInstance();
+        context.setOptions({
+            receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID,
+            autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
+        });
+        const loadCam = () => {
+            const session = context.getCurrentSession();
+            if (!session) {
+                return;
+            }
+            // A resumed session follows the cam page you're on, unless the
+            // receiver is already showing this cam.
+            const current = session.getMediaSession();
+            if (current?.media?.metadata?.title === title) {
+                return;
+            }
+            const media = new chrome.cast.media.MediaInfo(url, 'application/x-mpegurl');
+            media.streamType = chrome.cast.media.StreamType.LIVE;
+            media.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat.TS;
+            media.metadata = new chrome.cast.media.GenericMediaMetadata();
+            media.metadata.title = title;
+            media.metadata.subtitle = subtitle;
+            const request = new chrome.cast.media.LoadRequest(media);
+            request.autoplay = true;
+            session.loadMedia(request).catch((error) => {
+                console.log("cast error", error);
+                const el = document.getElementById('error');
+                el.style.display = 'block';
+                el.textContent = "Cast failed: " + error;
+            });
+        };
+        context.addEventListener(
+            cast.framework.CastContextEventType.SESSION_STATE_CHANGED,
+            (event) => {
+                if (event.sessionState === cast.framework.SessionState.SESSION_STARTED ||
+                    event.sessionState === cast.framework.SessionState.SESSION_RESUMED) {
+                    loadCam();
+                }
+            },
+        );
+        loadCam();
+    };
+}

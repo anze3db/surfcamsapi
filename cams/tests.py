@@ -1,16 +1,18 @@
+import time
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from unittest import mock
 
 import httpx
 from django.contrib.auth.models import User
+from django.core import signing
 from django.test import TestCase, TransactionTestCase, override_settings
 from model_bakery import baker
 from potatoq import current_app
 from potatoq.testing import drain, due, reset
 
 from cams.tasks import check_cams
-from cams.models import Cam
+from cams.models import CAST_TOKEN_SALT, Cam
 
 OFFLINE_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -149,3 +151,116 @@ class TestProxy(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.requests, [])
+
+
+@override_settings(P_REFERER="https://referer.example", HOST="https://surfcams.example")
+class TestCastProxy(TestCase):
+    """Chromecasts fetch streams without a session, using the cam's signed cast URL."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.cam = baker.make(
+            Cam, url="https://cams.example/live/playlist.m3u8", proxy=True
+        )
+
+    def setUp(self):
+        self.requests = []
+
+    def upstream(self, status, content_type, body):
+        def handler(request):
+            self.requests.append(request)
+            return httpx.Response(
+                status, headers={"Content-Type": content_type}, content=body
+            )
+
+        client = partial(httpx.AsyncClient, transport=httpx.MockTransport(handler))
+        return mock.patch.object(httpx, "AsyncClient", client)
+
+    def cast_path(self):
+        url = self.cam.cast_url()
+        self.assertTrue(url.startswith("https://surfcams.example/c/"))
+        return url.removeprefix("https://surfcams.example")
+
+    async def get(self, path):
+        response = await self.async_client.get(path)
+        if response.streaming:
+            body = b"".join([chunk async for chunk in response.streaming_content])
+        else:
+            body = response.content
+        return response, body
+
+    async def test_proxies_playlist_without_login(self):
+        with self.upstream(200, "application/vnd.apple.mpegurl", b"#EXTM3U"):
+            response, body = await self.get(self.cast_path())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Access-Control-Allow-Origin"], "*")
+        self.assertEqual(body, b"#EXTM3U")
+        [request] = self.requests
+        self.assertEqual(str(request.url), "https://cams.example/live/playlist.m3u8")
+        self.assertEqual(request.headers["Referer"], "https://referer.example")
+
+    async def test_proxies_relative_segments(self):
+        segment = self.cast_path().replace("playlist.m3u8", "media_1.ts")
+        with self.upstream(200, "video/mp2t", b"\x47" * 188):
+            response, body = await self.get(segment)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body, b"\x47" * 188)
+        [request] = self.requests
+        self.assertEqual(str(request.url), "https://cams.example/live/media_1.ts")
+
+    async def test_rejects_other_hosts(self):
+        path = self.cast_path().replace("cams.example", "evil.example")
+        with self.upstream(200, "video/mp2t", b""):
+            response, _ = await self.get(path)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.requests, [])
+
+    async def test_rejects_bad_tokens(self):
+        token = signing.dumps("cams.example", salt="something else")
+        with self.upstream(200, "video/mp2t", b""):
+            response, _ = await self.get(f"/c/{token}/cams.example/live/media_1.ts")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.requests, [])
+
+    async def test_rejects_expired_tokens(self):
+        token = signing.dumps("cams.example", salt=CAST_TOKEN_SALT)
+        path = f"/c/{token}/cams.example/live/media_1.ts"
+        with (
+            self.upstream(200, "video/mp2t", b""),
+            mock.patch("time.time", return_value=time.time() + 2 * 24 * 60 * 60),
+        ):
+            response, _ = await self.get(path)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.requests, [])
+
+    def test_unproxied_cams_cast_their_own_url(self):
+        cam = baker.make(Cam, url="https://cdn.example/live.m3u8", proxy=False)
+        self.assertEqual(cam.cast_url(), "https://cdn.example/live.m3u8")
+
+
+class TestCamPage(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = baker.make(User)
+        cls.cam = baker.make(
+            Cam,
+            slug="supertubos",
+            title="Supertubos",
+            subtitle="Beachcam",
+            url="https://cams.example/live/playlist.m3u8",
+            proxy=True,
+        )
+
+    def test_renders_cast_button(self):
+        self.client.force_login(self.user)
+        response = self.client.get(f"/cams/{self.cam.slug}/")
+
+        self.assertContains(response, "<google-cast-launcher")
+        self.assertContains(response, "cast_sender.js")
+        self.assertContains(response, "setupCast(")
+        self.assertIn("/c/", response.context["cast_url"])

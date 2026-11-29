@@ -20,13 +20,14 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import alogin, authenticate
 from django.contrib.auth.decorators import login_required
+from django.core import signing
 from django.db.models import Prefetch
 from django.http import HttpResponse, StreamingHttpResponse
 from django.shortcuts import redirect, render
 from django.urls import include, path
 
 from api.urls import api
-from cams.models import Cam, Category
+from cams.models import CAST_TOKEN_MAX_AGE, CAST_TOKEN_SALT, Cam, Category
 from surfline.urls import get_surfline_data
 
 
@@ -49,6 +50,7 @@ async def get_full_detail(request, cam_id: str):
         "fulldetail.html",
         {
             "cam": cam,
+            "cast_url": cam.cast_url(),
             "related_cams": related_cams,
         },
     )
@@ -69,6 +71,24 @@ async def cams(request):
 
 @login_required
 async def proxy(request, url: str):
+    return await stream_upstream(url)
+
+
+async def cast_proxy(request, token: str, url: str):
+    """The proxy for Chromecasts, which have no session but carry a signed token."""
+    try:
+        host = signing.loads(token, salt=CAST_TOKEN_SALT, max_age=CAST_TOKEN_MAX_AGE)
+    except signing.BadSignature:
+        return HttpResponse("Invalid token", status=403)
+    if url.split("/", 1)[0] != host:
+        return HttpResponse("Invalid token", status=403)
+    response = await stream_upstream(url)
+    # The cast receiver loads HLS with XHR from its own origin.
+    response["Access-Control-Allow-Origin"] = "*"
+    return response
+
+
+async def stream_upstream(url: str) -> StreamingHttpResponse:
     client = httpx.AsyncClient()
     try:
         upstream = await client.send(
@@ -124,4 +144,5 @@ urlpatterns = [
     path("api/cams/<int:cam_id>/full", get_full_detail),  # TODO: remove soon
     path("api/", api.urls),
     path("p/<path:url>", proxy, name="proxy"),
+    path("c/<str:token>/<path:url>", cast_proxy, name="cast_proxy"),
 ]

@@ -1,6 +1,10 @@
 from django.conf import settings
+from django.core import signing
 from django.db import models
 from django.urls import reverse
+
+CAST_TOKEN_SALT = "cams.cast_proxy"
+CAST_TOKEN_MAX_AGE = 60 * 60 * 24
 
 
 # Create your models here.
@@ -47,6 +51,20 @@ class Cam(models.Model):
             return reverse("proxy", kwargs={"url": self.url.replace("https://", "")})
         else:
             return self.url
+
+    def cast_url(self) -> str:
+        """Absolute stream URL a Chromecast can fetch without our session cookie.
+
+        Proxied cams go through `cast_proxy`, authorised by a signed token that
+        only covers this cam's host. The token sits in the path, so relative
+        segment URLs in the playlist keep it.
+        """
+        if not self.proxy:
+            return self.url
+        url = self.url.replace("https://", "")
+        token = signing.dumps(url.split("/", 1)[0], salt=CAST_TOKEN_SALT)
+        path = reverse("cast_proxy", kwargs={"token": token, "url": url})
+        return f"{settings.HOST}{path}"
 
     def image_name(self):
         match self.subtitle:
