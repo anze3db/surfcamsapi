@@ -1,13 +1,3 @@
-function debounce(cb, delay = 250) {
-    let timeout
-    return (...args) => {
-        clearTimeout(timeout)
-        timeout = setTimeout(() => {
-            cb(...args)
-        }, delay)
-    }
-}
-
 class Video {
     constructor(url, backUrl) {
         this.url = url;
@@ -15,27 +5,7 @@ class Video {
         this.video = document.getElementById('video');
         this.error = document.getElementById('error');
     }
-    setSize() {
-        if (!this.video.videoHeight || !this.video.videoWidth) {
-            return;
-        }
-        const ratio = this.video.videoWidth / this.video.videoHeight;
-        let width = window.innerWidth;
-        let height = width / ratio;
-        if (height > window.innerHeight) {
-            height = window.innerHeight;
-        }
-        this.video.setAttribute('height', height);
-    }
     addListeners() {
-        window.addEventListener('resize', (debounce((ev) => {
-            this.setSize();
-        }, 20)));
-        this.video.addEventListener('play', () => {
-            this.setSize();
-
-        });
-
         this.video.addEventListener('click', () => {
             window.location = this.backUrl;
         });
@@ -72,7 +42,6 @@ class Video {
         }
     }
     play() {
-        this.setSize();
         this.addListeners();
         this.loadSource();
     }

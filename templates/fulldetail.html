@@ -2,7 +2,16 @@
 {% load static %}
 {% load humanize %}
 {% block content %}
-    <video id="video" width="100%" muted autoplay playsinline>
+    {# Sized in CSS, not from window.innerWidth/innerHeight: on iOS those follow #}
+    {# pinch-zoom, so resizing from them made the video jump while zooming. #}
+    <video id="video"
+           style="width: 100%;
+                  height: auto;
+                  max-height: 100vh;
+                  max-height: 100svh"
+           muted
+           autoplay
+           playsinline>
     </video>
     <div id="error"
          style="position:fixed;
