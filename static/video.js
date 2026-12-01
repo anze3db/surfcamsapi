@@ -6,7 +6,19 @@ class Video {
         this.error = document.getElementById('error');
     }
     addListeners() {
+        // When autoplay is blocked (e.g. iOS Low Power Mode) Safari shows its
+        // own play button; tapping it must start the stream, not go back.
+        // Check the state on press: by the time the click reaches us, Safari's
+        // button has already called play().
+        let pausedOnPress = false;
+        this.video.addEventListener('pointerdown', () => {
+            pausedOnPress = this.video.paused;
+        });
         this.video.addEventListener('click', () => {
+            if (pausedOnPress) {
+                this.video.play().catch((error) => console.log("play error", error));
+                return;
+            }
             window.location = this.backUrl;
         });
     }
