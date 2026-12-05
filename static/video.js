@@ -104,22 +104,18 @@ function setupCast(url, title, subtitle, reporting) {
             media.metadata.subtitle = subtitle;
             const request = new chrome.cast.media.LoadRequest(media);
             request.autoplay = true;
-            // The callback API, unlike CastSession.loadMedia's promise, passes
-            // on the receiver's description and detailed error code, which
-            // tell a stream it can't decode from one it can't fetch.
-            const describe = (error) => [error.code, error.description, error.details && JSON.stringify(error.details)]
-                .filter(Boolean).join(' ');
-            session.getSessionObj().loadMedia(request, (mediaSession) => {
-                // The receiver can accept the load and fail later: it then
-                // goes idle with an error.
+            session.loadMedia(request).then(() => {
+                // The receiver can accept the load and fail later, e.g. on a
+                // stream it can't decode: it then goes idle with an error.
+                const mediaSession = session.getMediaSession();
                 let reported = false;
-                mediaSession.addUpdateListener(() => {
+                mediaSession?.addUpdateListener(() => {
                     if (!reported && mediaSession.idleReason === chrome.cast.media.IdleReason.ERROR) {
                         reported = true;
                         reportError('playback', 'receiver playback error');
                     }
                 });
-            }, (error) => reportError('load', describe(error)));
+            }).catch((error) => reportError('load', error));
         };
         context.addEventListener(
             cast.framework.CastContextEventType.SESSION_STATE_CHANGED,
