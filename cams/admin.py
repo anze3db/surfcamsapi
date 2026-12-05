@@ -22,4 +22,4 @@ class CategoryAdmin(SortableAdminMixin, admin.ModelAdmin):
 
 @admin.register(Cam)
 class CamAdmin(SortableAdminBase, admin.ModelAdmin):
-    list_display = ("title", "subtitle", "url")
+    list_display = ("title", "subtitle", "url", "castable")

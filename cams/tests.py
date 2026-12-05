@@ -11,10 +11,15 @@ from model_bakery import baker
 from potatoq import current_app
 from potatoq.testing import drain, due, reset
 
-from cams.tasks import check_cams
+from cams.tasks import check_cams, is_castable
 from cams.models import CAST_TOKEN_SALT, Cam
 
 OFFLINE_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
+MASTER_1440P = (
+    b"#EXTM3U\n"
+    b'#EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=2560x1440,CODECS="avc1.4d6033"\n'
+    b"chunks.m3u8?nimblesessionid=1\n"
+)
 
 
 # TransactionTestCase: tasks are enqueued on commit, which TestCase never does.
@@ -31,6 +36,7 @@ class TestCheckCams(TransactionTestCase):
         self.still_down = baker.make(
             Cam, url="https://cams.example/down-2.m3u8", offline_since=OFFLINE_SINCE
         )
+        self.too_big = baker.make(Cam, url="https://cams.example/1440p.m3u8")
         self.requests = []
 
     def run_check(self, error=None):
@@ -39,7 +45,11 @@ class TestCheckCams(TransactionTestCase):
             request = httpx.Request("GET", url)
             if error is not None:
                 raise error
-            return httpx.Response(404 if "down" in url else 200, request=request)
+            return httpx.Response(
+                404 if "down" in url else 200,
+                request=request,
+                content=MASTER_1440P if "1440p" in url else b"#EXTM3U\n",
+            )
 
         check_cams.delay()
         with mock.patch.object(httpx.AsyncClient, "get", fake_get):
@@ -63,6 +73,10 @@ class TestCheckCams(TransactionTestCase):
         self.assertOnline(self.back_online)
         self.assertOffline(self.down)
         self.assertOffline(self.still_down, since=OFFLINE_SINCE)
+        self.online.refresh_from_db()
+        self.assertTrue(self.online.castable)
+        self.too_big.refresh_from_db()
+        self.assertFalse(self.too_big.castable)
         self.assertIn(
             (self.online.url, {"Referer": "https://referer.example"}), self.requests
         )
@@ -72,6 +86,41 @@ class TestCheckCams(TransactionTestCase):
 
         self.assertOffline(self.online)
         self.assertOffline(self.back_online, since=OFFLINE_SINCE)
+
+
+class TestIsCastable(TestCase):
+    def master(self, attributes):
+        return (
+            f"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1400000,{attributes}\nchunks.m3u8\n"
+        )
+
+    def test_media_playlists_are_castable(self):
+        self.assertTrue(is_castable("#EXTM3U\n#EXTINF:10.0,\nmedia_1.ts\n"))
+
+    def test_h264_up_to_1080p_is_castable(self):
+        for attributes in [
+            'RESOLUTION=1920x1080,CODECS="avc1.4d6033"',
+            'RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"',
+            "RESOLUTION=1920x1080",
+        ]:
+            with self.subTest(attributes):
+                self.assertTrue(is_castable(self.master(attributes)))
+
+    def test_above_1080p_or_hevc_is_not_castable(self):
+        for attributes in [
+            'RESOLUTION=2560x1440,CODECS="avc1.4d6033"',
+            'RESOLUTION=1920x1080,CODECS="hvc1.1.2.L180.80"',
+        ]:
+            with self.subTest(attributes):
+                self.assertFalse(is_castable(self.master(attributes)))
+
+    def test_any_castable_rendition_will_do(self):
+        playlist = (
+            MASTER_1440P.decode()
+            + '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720,CODECS="avc1.4d401f"\n'
+            + "low.m3u8\n"
+        )
+        self.assertTrue(is_castable(playlist))
 
 
 class TestSchedule(TestCase):
@@ -287,6 +336,16 @@ class TestCamPage(TestCase):
         self.assertContains(response, "/cast-error/")
         self.assertContains(response, "/p/cams.example/live/playlist.m3u8")
         self.assertIn("/c/", response.context["cast_url"])
+
+    def test_hides_cast_button_for_uncastable_cams(self):
+        cam = baker.make(Cam, url="https://cams.example/1440p.m3u8", castable=False)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/cams/{cam.slug}/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "<google-cast-launcher")
+        self.assertNotContains(response, "cast_sender.js")
+        self.assertNotContains(response, "setupCast(")
 
 
 class TestCastError(TestCase):

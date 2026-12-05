@@ -35,13 +35,15 @@
                         width: 32px;
                         height: 32px" />
             {{ cam.title }}
-            <google-cast-launcher style="display: inline-block;
-                                         width: 32px;
-                                         height: 32px;
-                                         margin-left: 10px;
-                                         vertical-align: middle;
-                                         cursor: pointer;
-                                         --disconnected-color: var(--color)"></google-cast-launcher>
+            {% if cam.castable %}
+                <google-cast-launcher style="display: inline-block;
+                                             width: 32px;
+                                             height: 32px;
+                                             margin-left: 10px;
+                                             vertical-align: middle;
+                                             cursor: pointer;
+                                             --disconnected-color: var(--color)"></google-cast-launcher>
+            {% endif %}
         </h2>
         {% if cam.offline_since %}
             <div class="alert">
@@ -71,16 +73,20 @@
             (function () {
                 const video = new Video('{{ cam.proxy_url }}', 'javascript:history.back()').play();
             })();
+            {% if cam.castable %}
             setupCast('{{ cast_url|escapejs }}', '{{ cam.title|escapejs }}', '{{ cam.subtitle|escapejs }}', {
                 url: '{% url "cast_error" %}',
                 csrfToken: '{{ csrf_token }}',
                 cam: '{{ cam.slug|escapejs }}',
             });
+            {% endif %}
             if (localStorage.getItem('hideOffline') === 'true') {
                 document.querySelectorAll('[data-offline]').forEach(el => {
                     el.style.display = 'none';
                 });
             }
     </script>
-    <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+    {% if cam.castable %}
+        <script src="https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1"></script>
+    {% endif %}
 {% endblock content %}
