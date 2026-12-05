@@ -71,7 +71,7 @@ async def cams(request):
 
 @login_required
 async def proxy(request, url: str):
-    return await stream_upstream(url)
+    return await stream_upstream(request, url)
 
 
 async def cast_proxy(request, token: str, url: str):
@@ -82,13 +82,16 @@ async def cast_proxy(request, token: str, url: str):
         return HttpResponse("Invalid token", status=403)
     if url.split("/", 1)[0] != host:
         return HttpResponse("Invalid token", status=403)
-    response = await stream_upstream(url)
+    response = await stream_upstream(request, url)
     # The cast receiver loads HLS with XHR from its own origin.
     response["Access-Control-Allow-Origin"] = "*"
     return response
 
 
-async def stream_upstream(url: str) -> StreamingHttpResponse:
+async def stream_upstream(request, url: str) -> StreamingHttpResponse:
+    # Some upstreams tie segments to a session id in the query string.
+    if query := request.META.get("QUERY_STRING"):
+        url = f"{url}?{query}"
     client = httpx.AsyncClient()
     try:
         upstream = await client.send(

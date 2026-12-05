@@ -238,9 +238,22 @@ class TestCastProxy(TestCase):
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.requests, [])
 
-    def test_unproxied_cams_cast_their_own_url(self):
+    async def test_forwards_query_string(self):
+        segment = self.cast_path().replace("playlist.m3u8", "media_1.ts?session=42")
+        with self.upstream(200, "video/mp2t", b"\x47" * 188):
+            response, _ = await self.get(segment)
+
+        self.assertEqual(response.status_code, 200)
+        [request] = self.requests
+        self.assertEqual(
+            str(request.url), "https://cams.example/live/media_1.ts?session=42"
+        )
+
+    def test_unproxied_cams_cast_through_the_proxy(self):
         cam = baker.make(Cam, url="https://cdn.example/live.m3u8", proxy=False)
-        self.assertEqual(cam.cast_url(), "https://cdn.example/live.m3u8")
+        url = cam.cast_url()
+        self.assertTrue(url.startswith("https://surfcams.example/c/"))
+        self.assertTrue(url.endswith("/cdn.example/live.m3u8"))
 
 
 class TestCamPage(TestCase):

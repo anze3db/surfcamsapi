@@ -55,12 +55,11 @@ class Cam(models.Model):
     def cast_url(self) -> str:
         """Absolute stream URL a Chromecast can fetch without our session cookie.
 
-        Proxied cams go through `cast_proxy`, authorised by a signed token that
-        only covers this cam's host. The token sits in the path, so relative
-        segment URLs in the playlist keep it.
+        Every cam casts through `cast_proxy`, even ones browsers play directly:
+        upstreams reject the receiver's own requests, which carry no referer.
+        A signed token in the path, kept by relative segment URLs, authorises
+        only this cam's host.
         """
-        if not self.proxy:
-            return self.url
         url = self.url.replace("https://", "")
         token = signing.dumps(url.split("/", 1)[0], salt=CAST_TOKEN_SALT)
         path = reverse("cast_proxy", kwargs={"token": token, "url": url})
