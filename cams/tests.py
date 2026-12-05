@@ -266,6 +266,50 @@ class TestCamPage(TestCase):
         self.assertContains(response, "<google-cast-launcher")
         self.assertContains(response, "cast_sender.js")
         self.assertContains(response, "setupCast(")
+        self.assertContains(response, "/cast-error/")
         self.assertContains(response, "/p/cams.example/live/playlist.m3u8")
         self.assertIn("/c/", response.context["cast_url"])
 
+
+class TestCastError(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.user = baker.make(User)
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def post(self, body):
+        return self.client.post("/cast-error/", body, content_type="application/json")
+
+    def test_logs_the_report(self):
+        report = {"cam": "carcavelos", "stage": "load", "error": "LOAD_FAILED"}
+        with self.assertLogs("surfcamsapi.urls", "ERROR") as logs:
+            response = self.post(report)
+
+        self.assertEqual(response.status_code, 204)
+        [record] = logs.records
+        self.assertEqual(
+            record.getMessage(), "Cast failed (load) for carcavelos: LOAD_FAILED"
+        )
+
+    def test_truncates_long_fields(self):
+        with self.assertLogs("surfcamsapi.urls", "ERROR") as logs:
+            self.post({"cam": "x", "stage": "load", "error": "e" * 10_000})
+
+        [record] = logs.records
+        self.assertEqual(len(record.error), 500)
+
+    def test_rejects_invalid_reports(self):
+        self.assertEqual(self.post("not json").status_code, 400)
+        self.assertEqual(self.post(["a list"]).status_code, 400)
+
+    def test_requires_login(self):
+        self.client.logout()
+        with self.assertNoLogs("surfcamsapi.urls", "ERROR"):
+            response = self.post({"cam": "x", "stage": "load", "error": "e"})
+
+        self.assertEqual(response.status_code, 302)
+
+    def test_rejects_get(self):
+        self.assertEqual(self.client.get("/cast-error/").status_code, 405)

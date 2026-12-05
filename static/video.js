@@ -62,7 +62,20 @@ class Video {
 // Chromecast support (Chrome only; the launcher stays hidden elsewhere and
 // when no cast devices are on the network). The receiver plays the stream on
 // its own, so `url` must be absolute and reachable without our session.
-function setupCast(url, title, subtitle) {
+// Failures happen here and on the receiver, out of our server's sight, so
+// they're posted to `reporting.url` too.
+function setupCast(url, title, subtitle, reporting) {
+    const reportError = (stage, error) => {
+        console.log("cast error", stage, error);
+        const el = document.getElementById('error');
+        el.style.display = 'block';
+        el.textContent = "Cast failed: " + error;
+        fetch(reporting.url, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'X-CSRFToken': reporting.csrfToken},
+            body: JSON.stringify({cam: reporting.cam, stage: stage, error: String(error)}),
+        }).catch(() => {});
+    };
     window.__onGCastApiAvailable = (isAvailable) => {
         if (!isAvailable) {
             return;
@@ -91,12 +104,18 @@ function setupCast(url, title, subtitle) {
             media.metadata.subtitle = subtitle;
             const request = new chrome.cast.media.LoadRequest(media);
             request.autoplay = true;
-            session.loadMedia(request).catch((error) => {
-                console.log("cast error", error);
-                const el = document.getElementById('error');
-                el.style.display = 'block';
-                el.textContent = "Cast failed: " + error;
-            });
+            session.loadMedia(request).then(() => {
+                // The receiver can accept the load and fail later, e.g. on a
+                // stream it can't decode: it then goes idle with an error.
+                const mediaSession = session.getMediaSession();
+                let reported = false;
+                mediaSession?.addUpdateListener(() => {
+                    if (!reported && mediaSession.idleReason === chrome.cast.media.IdleReason.ERROR) {
+                        reported = true;
+                        reportError('playback', 'receiver playback error');
+                    }
+                });
+            }).catch((error) => reportError('load', error));
         };
         context.addEventListener(
             cast.framework.CastContextEventType.SESSION_STATE_CHANGED,
@@ -104,6 +123,8 @@ function setupCast(url, title, subtitle) {
                 if (event.sessionState === cast.framework.SessionState.SESSION_STARTED ||
                     event.sessionState === cast.framework.SessionState.SESSION_RESUMED) {
                     loadCam();
+                } else if (event.sessionState === cast.framework.SessionState.SESSION_START_FAILED) {
+                    reportError('session', event.errorCode);
                 }
             },
         );

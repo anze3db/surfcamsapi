@@ -71,7 +71,11 @@
             (function () {
                 const video = new Video('{{ cam.proxy_url }}', 'javascript:history.back()').play();
             })();
-            setupCast('{{ cast_url|escapejs }}', '{{ cam.title|escapejs }}', '{{ cam.subtitle|escapejs }}');
+            setupCast('{{ cast_url|escapejs }}', '{{ cam.title|escapejs }}', '{{ cam.subtitle|escapejs }}', {
+                url: '{% url "cast_error" %}',
+                csrfToken: '{{ csrf_token }}',
+                cam: '{{ cam.slug|escapejs }}',
+            });
             if (localStorage.getItem('hideOffline') === 'true') {
                 document.querySelectorAll('[data-offline]').forEach(el => {
                     el.style.display = 'none';

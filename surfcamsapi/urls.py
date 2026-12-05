@@ -15,6 +15,9 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+import json
+import logging
+
 import httpx
 from django.conf import settings
 from django.contrib import admin
@@ -25,10 +28,13 @@ from django.db.models import Prefetch
 from django.http import HttpResponse, StreamingHttpResponse
 from django.shortcuts import redirect, render
 from django.urls import include, path
+from django.views.decorators.http import require_POST
 
 from api.urls import api
 from cams.models import CAST_TOKEN_MAX_AGE, CAST_TOKEN_SALT, Cam, Category
 from surfline.urls import get_surfline_data
+
+logger = logging.getLogger(__name__)
 
 
 @login_required
@@ -86,6 +92,31 @@ async def cast_proxy(request, token: str, url: str):
     # The cast receiver loads HLS with XHR from its own origin.
     response["Access-Control-Allow-Origin"] = "*"
     return response
+
+
+@login_required
+@require_POST
+async def cast_error(request):
+    """Cast failures happen in the browser and on the receiver, out of our logs.
+
+    The cam page reports them here; logging at error level sends them to the
+    journal and to Sentry.
+    """
+    try:
+        report = json.loads(request.body)
+    except ValueError:
+        return HttpResponse("Invalid JSON", status=400)
+    if not isinstance(report, dict):
+        return HttpResponse("Invalid report", status=400)
+    fields = {key: str(report.get(key, ""))[:500] for key in ("cam", "stage", "error")}
+    logger.error(
+        "Cast failed (%s) for %s: %s",
+        fields["stage"],
+        fields["cam"],
+        fields["error"],
+        extra={**fields, "user_agent": request.headers.get("User-Agent", "")},
+    )
+    return HttpResponse(status=204)
 
 
 async def stream_upstream(request, url: str) -> StreamingHttpResponse:
@@ -148,4 +179,5 @@ urlpatterns = [
     path("api/", api.urls),
     path("p/<path:url>", proxy, name="proxy"),
     path("c/<str:token>/<path:url>", cast_proxy, name="cast_proxy"),
+    path("cast-error/", cast_error, name="cast_error"),
 ]
