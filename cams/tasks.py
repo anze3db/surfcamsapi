@@ -13,7 +13,7 @@ async def check_cam_status(cam):
         async with httpx.AsyncClient() as client:
             response = await client.get(
                 cam.url,
-                headers={"Referer": settings.P_REFERER} if cam.proxy else {},
+                headers={"Referer": settings.P_REFERER},
                 timeout=10.0,
             )
             response.raise_for_status()

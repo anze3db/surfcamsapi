@@ -31,9 +31,6 @@ class TestCheckCams(TransactionTestCase):
         self.still_down = baker.make(
             Cam, url="https://cams.example/down-2.m3u8", offline_since=OFFLINE_SINCE
         )
-        self.proxied = baker.make(
-            Cam, url="https://cams.example/proxied.m3u8", proxy=True
-        )
         self.requests = []
 
     def run_check(self, error=None):
@@ -64,12 +61,10 @@ class TestCheckCams(TransactionTestCase):
 
         self.assertOnline(self.online)
         self.assertOnline(self.back_online)
-        self.assertOnline(self.proxied)
         self.assertOffline(self.down)
         self.assertOffline(self.still_down, since=OFFLINE_SINCE)
-        self.assertIn((self.online.url, {}), self.requests)
         self.assertIn(
-            (self.proxied.url, {"Referer": "https://referer.example"}), self.requests
+            (self.online.url, {"Referer": "https://referer.example"}), self.requests
         )
 
     def test_check_cams_unreachable(self):
@@ -159,9 +154,7 @@ class TestCastProxy(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.cam = baker.make(
-            Cam, url="https://cams.example/live/playlist.m3u8", proxy=True
-        )
+        cls.cam = baker.make(Cam, url="https://cams.example/live/playlist.m3u8")
 
     def setUp(self):
         self.requests = []
@@ -249,11 +242,9 @@ class TestCastProxy(TestCase):
             str(request.url), "https://cams.example/live/media_1.ts?session=42"
         )
 
-    def test_unproxied_cams_cast_through_the_proxy(self):
-        cam = baker.make(Cam, url="https://cdn.example/live.m3u8", proxy=False)
-        url = cam.cast_url()
-        self.assertTrue(url.startswith("https://surfcams.example/c/"))
-        self.assertTrue(url.endswith("/cdn.example/live.m3u8"))
+    def test_non_https_cams_cast_their_own_url(self):
+        cam = baker.make(Cam, url="http://cdn.example/live.mp4")
+        self.assertEqual(cam.cast_url(), "http://cdn.example/live.mp4")
 
 
 class TestCamPage(TestCase):
@@ -266,7 +257,6 @@ class TestCamPage(TestCase):
             title="Supertubos",
             subtitle="Beachcam",
             url="https://cams.example/live/playlist.m3u8",
-            proxy=True,
         )
 
     def test_renders_cast_button(self):
@@ -276,4 +266,6 @@ class TestCamPage(TestCase):
         self.assertContains(response, "<google-cast-launcher")
         self.assertContains(response, "cast_sender.js")
         self.assertContains(response, "setupCast(")
+        self.assertContains(response, "/p/cams.example/live/playlist.m3u8")
         self.assertIn("/c/", response.context["cast_url"])
+

@@ -33,7 +33,6 @@ class Cam(models.Model):
     title_color = models.CharField(max_length=7, default="#ffffff")
     subtitle_color = models.CharField(max_length=7, default="#ffffff")
     background_color = models.CharField(max_length=7, default="#000000")
-    proxy = models.BooleanField(default=False)
     offline_since = models.DateTimeField(default=None, blank=True, null=True)
 
     categories = models.ManyToManyField(Category, through="CategoryCam")
@@ -47,20 +46,24 @@ class Cam(models.Model):
 
     @property
     def proxy_url(self) -> str:
-        if self.proxy:
-            return reverse("proxy", kwargs={"url": self.url.replace("https://", "")})
-        else:
+        """Browsers play every cam through `proxy`, which adds our Referer.
+
+        Some upstreams (Surfline) reject requests without it.
+        """
+        if not self.url.startswith("https://"):
             return self.url
+        return reverse("proxy", kwargs={"url": self.url.removeprefix("https://")})
 
     def cast_url(self) -> str:
         """Absolute stream URL a Chromecast can fetch without our session cookie.
 
-        Every cam casts through `cast_proxy`, even ones browsers play directly:
-        upstreams reject the receiver's own requests, which carry no referer.
-        A signed token in the path, kept by relative segment URLs, authorises
-        only this cam's host.
+        It goes through `cast_proxy`, authorised by a signed token that only
+        covers this cam's host. The token sits in the path, so relative segment
+        URLs in the playlist keep it.
         """
-        url = self.url.replace("https://", "")
+        if not self.url.startswith("https://"):
+            return self.url
+        url = self.url.removeprefix("https://")
         token = signing.dumps(url.split("/", 1)[0], salt=CAST_TOKEN_SALT)
         path = reverse("cast_proxy", kwargs={"token": token, "url": url})
         return f"{settings.HOST}{path}"
