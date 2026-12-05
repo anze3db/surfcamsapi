@@ -17,6 +17,7 @@ Including another URLconf
 
 import json
 import logging
+import re
 
 import httpx
 from django.conf import settings
@@ -35,6 +36,25 @@ from cams.models import CAST_TOKEN_MAX_AGE, CAST_TOKEN_SALT, Cam, Category
 from surfline.urls import get_surfline_data
 
 logger = logging.getLogger(__name__)
+
+# An H.264 codec string ends in the level as hex (avc1.4d6033: Main, level 5.1).
+AVC_LEVEL = re.compile(r"\b(avc[13]\.[0-9A-Fa-f]{4})([0-9A-Fa-f]{2})\b")
+# Older Chromecasts refuse streams that declare more than level 4.1.
+CAST_MAX_AVC_LEVEL = 0x29
+
+
+def cap_avc_level(playlist: str) -> str:
+    """Declare at most level 4.1 for the playlist's H.264 renditions.
+
+    Cameras label 1080p25 streams level 4.2 or 5.1, though a level 4.1 decoder
+    handles them; older Chromecasts then refuse them on the label alone.
+    """
+
+    def cap(match):
+        level = min(int(match[2], 16), CAST_MAX_AVC_LEVEL)
+        return f"{match[1]}{level:02x}"
+
+    return AVC_LEVEL.sub(cap, playlist)
 
 
 @login_required
@@ -89,6 +109,14 @@ async def cast_proxy(request, token: str, url: str):
     if url.split("/", 1)[0] != host:
         return HttpResponse("Invalid token", status=403)
     response = await stream_upstream(request, url)
+    if "mpegurl" in response["Content-Type"].lower():
+        # Playlists are small, so read them whole to rewrite the codecs.
+        body = b"".join([chunk async for chunk in response.streaming_content])
+        response = HttpResponse(
+            cap_avc_level(body.decode()),
+            status=response.status_code,
+            content_type=response["Content-Type"],
+        )
     # The cast receiver loads HLS with XHR from its own origin.
     response["Access-Control-Allow-Origin"] = "*"
     return response

@@ -193,6 +193,24 @@ class TestCastProxy(TestCase):
         self.assertEqual(str(request.url), "https://cams.example/live/playlist.m3u8")
         self.assertEqual(request.headers["Referer"], "https://referer.example")
 
+    async def test_caps_declared_h264_level_in_playlists(self):
+        master = (
+            b"#EXTM3U\n"
+            b'#EXT-X-STREAM-INF:BANDWIDTH=1395122,RESOLUTION=1920x1080,CODECS="avc1.4d6033"\n'
+            b"chunks.m3u8?nimblesessionid=1\n"
+            b'#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"\n'
+            b"low.m3u8\n"
+        )
+        with self.upstream(200, "application/vnd.apple.mpegurl", master):
+            response, body = await self.get(self.cast_path())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Access-Control-Allow-Origin"], "*")
+        self.assertEqual(
+            body,
+            master.replace(b"avc1.4d6033", b"avc1.4d6029"),
+        )
+
     async def test_proxies_relative_segments(self):
         segment = self.cast_path().replace("playlist.m3u8", "media_1.ts")
         with self.upstream(200, "video/mp2t", b"\x47" * 188):
